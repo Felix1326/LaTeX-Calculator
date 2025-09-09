@@ -3,6 +3,8 @@
 #include <vector>
 #include <iostream>
 #include <array>
+#include <sstream>
+#include <exception>
 
 namespace LatexSyntax
 {
@@ -10,7 +12,7 @@ namespace LatexSyntax
 }
 namespace LaTeXParser
 {
-    enum Token
+    enum class Token
     {
         T_plus,
         T_min,
@@ -23,36 +25,28 @@ namespace LaTeXParser
     };
     // We start by being able to transform a string of LaTeX to a tree    
     class Node // this class contains the nodes of our trees, and substring containing the expression
-    {
-    public:
-        enum Type
-        {
-            value,
-            op,
-            parent,
-            func,
-            string,
-        };
+    { 
     private:
-        std::vector<Node*> children {};
-        Node* parent{nullptr}; // needs to be a pointer, because the top node has no parent
-        Token token{};
-        Type type{};
-        std::string substring{}; // The substring which will be parsed by the children
+        std::vector<Node> m_children {}; // the parent class is the owner of its children
+        Node* m_parent{nullptr}; // needs to be a pointer, because the top node has no parent
     public:
-        Node(Token type):token{type}{};
-        // overload << to print node and all children
-        friend std::ostream& operator<<(std::ostream& out, Node);
+        Node(){};
+        virtual std::string getData() const
+        {
+            return "";
+        }
+        // overload << to print node and all children with indentation
+        friend std::ostream& operator<<(std::ostream& out,const Node& node);
         friend void printNode(const Node& node, int level);
-        std::vector<Node*>& getChildren() {return children;}
+        const std::vector<Node>& getChildren() const {return m_children;}
         bool hasNephews() // checks if any of the siblings have children
         {
-            if (!parent) return false; // Can't have any siblings if there aren't any parents
-            std::vector<Node*> siblings {parent->getChildren()};
-            for (Node* sibling : siblings)
+            if (!m_parent) return false; // Can't have any siblings if there aren't any parents
+            const std::vector<Node>& siblings {m_parent->getChildren()};
+            for (const Node& sibling : siblings)
             {
-                if (sibling == this) continue;
-                if (!sibling->getChildren().empty())
+                if (&sibling == this) continue; // its own children aren't nephews
+                if (!sibling.getChildren().empty())
                 {
                     return true;
                 }
@@ -62,9 +56,82 @@ namespace LaTeXParser
         }
         bool hasChildren()
         {
-            return !children.empty();
+            return !m_children.empty();
         }
 
+        void addChild(Node&& node) // children must always have a parent, so they need to be passed as rvalue
+        {
+            m_children.push_back(node);
+            node.m_parent = this;
+        }
+
+    };
+    class ValNode : public Node
+    {
+    private:
+        std::vector<double> m_values{}; // Correct size should be provided during construction
+        // A function to add multiple elements will be provided with the .csv reader
+    public:
+        ValNode(int amt_val=1) 
+        {
+            m_values.reserve(amt_val);
+        }
+        std::string getData() const override;
+
+        void addValue(double val)
+        {
+            m_values.push_back(val);
+        }
+
+    };
+    class OpNode : public Node
+    {
+    public:
+        enum Operation
+        {
+            plus,
+            minus,
+            multiply,
+            divide,
+            root,
+            pow,
+        };
+    private:
+        Operation op{};
+    public: 
+        OpNode() {};
+        std::string getData() const override;
+        
+    };
+    class PNode : public Node // parent node
+    {
+    // should not have any extra members, but should have a function to be replaced by a ValNode
+    // when all of its children have resolved
+    public:
+        PNode(){};
+
+
+    };
+    class FNode : public Node // function node
+    {
+        // This mode may be expanded in the futute, when more functions are required
+    };
+    class SNode : public Node // string node
+    {
+    public: 
+        enum Type
+        {
+            value,
+            op,
+            parent,
+            func,
+            string,
+        };
+    private:
+        std::string_view substring {};
+    public:
+        SNode(){}
+        
     };
 /*
 There will be a couple of different types of nodes:
@@ -114,43 +181,45 @@ To be able to add new equations to resolve the parsing further we need a couple 
     // We need to define a recursive function to print the data
     void printNode(const Node& node, int level)
     {
-        std::cout << "Data: " << node.token;
+        std::cout << "Data: " << node.getData();
         static auto indentation{[](int level)->void{for (int i{};i<level;++i){std::cout<<'\t';}}};
-        for (Node* child : node.children)
+        for (const Node& child : node.m_children)
         {
             std::cout  << " Children: \n";
             indentation(level+1);
-            printNode(*child,level + 1);
+            printNode(child,level + 1);
         }
     }
-    std::ostream& operator<<(std::ostream& out, Node node)
+    std::ostream& operator<<(std::ostream& out,const Node& node)
     {
         printNode(node,0);
         return out << '\n';
     } // We can now display indented trees!
-
-    Token LaTeXToToken(int& pos)
+    std::string ValNode::getData() const
     {
-        // Here, we will turn latex commands (starting with \\) into actual tokens and update the position of the interpreter
-        // we thus need to make a string, fill it with letters until we encounter a space or bracket,
-        // and then 
+        std::stringstream ss{};
+        ss << m_values[0];
+        std::string data{};
+        ss >> data;
+        return data;
     }
+    std::string OpNode::getData() const
+    {
+        switch (op)
+        {
+        case OpNode::plus: return "+";
+        case OpNode::minus: return "-";
+        case OpNode::multiply: return "*";
+        case OpNode::divide: return "/";
+        case OpNode::root: return "root";
+        case OpNode::pow: return "^";
+        }
+        throw std::runtime_error("No valid operation");
+    }
+
     // now we need to be able to create nodes from strings
     // we will define a token for every simple math operation (+,-,/,*,^,sqrt())
-    Token getToken(char expr, int& pos) // We may want to include an iterator to modify and return back
-    {
-        switch (expr)
-        {
-        case '*': return T_multiply;
-        case '+': return T_plus;
-        case '/': return T_divide;
-        case '-': return T_min;
-        case '\\': return LaTeXToToken(pos);
-            // here, we want to first look
-        default:
-            // in the default case, we treat the character as a variable
-        }
-    }
+    
     enum Jump
     {
         up,
@@ -186,13 +255,6 @@ To be able to add new equations to resolve the parsing further we need a couple 
 // The parser will check if a node doesn't have grandchildren, and then parse to a token
 int main()
 {
-    using namespace LaTeXParser;
-    Node node1 {T_default};
-    Node node2 {T_plus};
-    Node node3 {T_min};
-    Node node4 {T_divide};
-
-    std::cout << node1;
 
     return 0;
 }
